@@ -1,11 +1,13 @@
 package openidConnect
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/markbates/goth"
 	"github.com/stretchr/testify/assert"
@@ -115,6 +117,37 @@ func Test_SessionFromJSON(t *testing.T) {
 	a.Equal("https://accounts.google.com/o/oauth2/v2/auth", session.AuthURL)
 	a.Equal("1234567890", session.AccessToken)
 	a.Equal("abc", session.IDToken)
+}
+
+func Test_FetchUser_SignedUserInfo(t *testing.T) {
+	t.Parallel()
+	a := assert.New(t)
+
+	jwt := func(claims string) string {
+		enc := base64.RawURLEncoding.EncodeToString
+		return enc([]byte(`{"alg":"RS256"}`)) + "." + enc([]byte(claims)) + ".sig"
+	}
+	var ts *httptest.Server
+	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/userinfo" {
+			w.Header().Set("Content-Type", "application/jwt")
+			fmt.Fprint(w, jwt(`{"sub":"1234","email":"jane@example.com"}`))
+			return
+		}
+		fmt.Fprintf(w, `{"issuer":"%[1]s","authorization_endpoint":"%[1]s/auth","token_endpoint":"%[1]s/token","userinfo_endpoint":"%[1]s/userinfo"}`, ts.URL)
+	}))
+	defer ts.Close()
+
+	provider, err := New("key", "secret", "http://localhost/foo", ts.URL)
+	a.NoError(err)
+
+	user, err := provider.FetchUser(&Session{
+		AccessToken: "token",
+		ExpiresAt:   time.Now().Add(time.Hour),
+		IDToken:     jwt(fmt.Sprintf(`{"iss":"%s","aud":"key","sub":"1234","exp":%d}`, ts.URL, time.Now().Add(time.Hour).Unix())),
+	})
+	a.NoError(err)
+	a.Equal("jane@example.com", user.Email)
 }
 
 func openidConnectProvider() *Provider {
