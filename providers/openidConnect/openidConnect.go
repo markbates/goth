@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -408,11 +409,17 @@ func (p *Provider) fetchUserInfo(url, accessToken string) (map[string]interface{
 		return nil, fmt.Errorf("Non-200 response from UserInfo: %d, WWW-Authenticate=%s", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
 	}
 
-	// The UserInfo Claims MUST be returned as the members of a JSON object
+	// The UserInfo Claims are returned as a JSON object, or as a JWT with
+	// content type application/jwt when a signed response was registered.
 	// http://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
+	}
+
+	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType == "application/jwt" {
+		// Like the id_token, the claims are decoded without checking the signature.
+		return decodeJWT(string(data))
 	}
 
 	return unMarshal(data)
